@@ -1,8 +1,10 @@
 import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
 from chatbot_rag.celery_app import celery_app
+from chatbot_rag.config import get_settings
 from chatbot_rag.db import SessionFactory
 from chatbot_rag.documents.chunking import chunk_blocks
 from chatbot_rag.documents.extractors import extract_document
@@ -75,6 +77,39 @@ def ingest_document(self, job_id: str) -> bool:
     return asyncio.run(execute())
 
 
-@celery_app.task(name="chatbot_rag.documents.tasks.remove_document")
-def remove_document(job_id: str) -> str:
-    return job_id
+async def run_removal(job_id: UUID, *, store: QdrantVectorStore) -> bool:
+    async with SessionFactory() as session:
+        job = await claim_job(session, job_id)
+        if job is None:
+            return False
+        document = await session.get(Document, job.resource_id)
+        if document is None:
+            await fail_job(session, job_id, "document not found")
+            return False
+        try:
+            await store.delete_document(document.id)
+            upload_root = Path(get_settings().upload_dir).resolve()
+            stored_path = Path(document.storage_path).resolve()
+            if not stored_path.is_relative_to(upload_root):
+                raise ValueError("stored document path is outside upload directory")
+            stored_path.unlink(missing_ok=True)
+            document.status = DocumentStatus.REMOVED
+            document.removed_at = datetime.now(UTC)
+            await session.commit()
+            await complete_job(session, job_id, {"document_id": str(document.id)})
+            return True
+        except Exception:
+            await fail_job(session, job_id, "document removal failed")
+            raise
+
+
+@celery_app.task(bind=True, name="chatbot_rag.documents.tasks.remove_document",
+                 autoretry_for=(Exception,), retry_backoff=True, retry_jitter=True, max_retries=3)
+def remove_document(self, job_id: str) -> bool:
+    async def execute() -> bool:
+        store = QdrantVectorStore()
+        try:
+            return await run_removal(UUID(job_id), store=store)
+        finally:
+            await store.close()
+    return asyncio.run(execute())
