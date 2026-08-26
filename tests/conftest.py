@@ -30,3 +30,32 @@ async def client(clean_database):
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as test_client:
         yield test_client
 
+
+async def _register_and_login(client, *, name: str, email: str) -> dict[str, str]:
+    password = "correct horse battery staple"
+    registration = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "name": name,
+            "email": email,
+            "password": password,
+            "education_level": "high_school",
+        },
+    )
+    assert registration.status_code == 201
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": password},
+    )
+    assert login.status_code == 200
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+
+@pytest.fixture
+async def student_headers(client) -> dict[str, str]:
+    return await _register_and_login(client, name="Helena", email="helena@example.com")
+
+
+@pytest.fixture
+async def second_student_headers(client) -> dict[str, str]:
+    return await _register_and_login(client, name="Nikos", email="nikos@example.com")
