@@ -6,7 +6,7 @@ settings = get_settings()
 celery_app = Celery(
     "chatbot_rag",
     broker=settings.redis_broker_url,
-    include=["chatbot_rag.jobs.tasks"],
+    include=["chatbot_rag.jobs.tasks", "chatbot_rag.documents.tasks"],
 )
 celery_app.conf.update(
     task_serializer="json",

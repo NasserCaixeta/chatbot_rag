@@ -6,6 +6,9 @@ from sqlalchemy import text
 
 os.environ["RAG_ENVIRONMENT"] = "test"
 os.environ["RAG_DATABASE_URL"] = "postgresql+asyncpg://rag:rag@localhost:5432/rag"
+os.environ["RAG_REDIS_BROKER_URL"] = "redis://localhost:6379/0"
+os.environ["RAG_REDIS_CACHE_URL"] = "redis://localhost:6379/1"
+os.environ["RAG_UPLOAD_DIR"] = "/tmp/chatbot-rag-test-uploads"
 
 
 @pytest.fixture
@@ -59,3 +62,28 @@ async def student_headers(client) -> dict[str, str]:
 @pytest.fixture
 async def second_student_headers(client) -> dict[str, str]:
     return await _register_and_login(client, name="Nikos", email="nikos@example.com")
+
+
+@pytest.fixture
+async def admin_headers(client) -> dict[str, str]:
+    from chatbot_rag.auth.security import hash_password
+    from chatbot_rag.db import SessionFactory
+    from chatbot_rag.models import EducationLevel, User, UserRole
+
+    async with SessionFactory() as session:
+        session.add(
+            User(
+                name="Admin",
+                email="admin@example.com",
+                password_hash=hash_password("correct horse battery staple"),
+                role=UserRole.ADMIN,
+                education_level=EducationLevel.UNIVERSITY,
+            )
+        )
+        await session.commit()
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.com", "password": "correct horse battery staple"},
+    )
+    assert login.status_code == 200
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}

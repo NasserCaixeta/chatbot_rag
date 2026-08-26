@@ -1,0 +1,2 @@
+"""Administrative knowledge document lifecycle."""
+
