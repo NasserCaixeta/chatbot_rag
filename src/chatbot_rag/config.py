@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     ollama_url: str = "http://ollama:11434"
     llm_model: str = "qwen2.5:3b"
     embedding_model: str = "intfloat/multilingual-e5-base"
-    jwt_secret: SecretStr = SecretStr("replace-this-local-secret")
+    jwt_secret: SecretStr = SecretStr("replace-this-local-secret-before-sharing")
     jwt_access_minutes: int = 15
     jwt_refresh_days: int = 7
     idempotency_ttl_seconds: int = 86_400
@@ -32,4 +32,3 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
-

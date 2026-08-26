@@ -7,7 +7,7 @@ x-app: &app
     RAG_REDIS_CACHE_URL: redis://redis:6379/1
     RAG_QDRANT_URL: http://qdrant:6333
     RAG_OLLAMA_URL: http://ollama:11434
-    RAG_JWT_SECRET: ${RAG_JWT_SECRET:-local-only-change-me}
+    RAG_JWT_SECRET: ${RAG_JWT_SECRET:-local-only-change-me-32-bytes-minimum}
   volumes:
     - uploads:/data/uploads
   depends_on:

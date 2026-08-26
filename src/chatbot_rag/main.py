@@ -1,12 +1,18 @@
 from fastapi import FastAPI
 
+from chatbot_rag.auth.router import admin_router, auth_router, users_router
+
 
 def create_app() -> FastAPI:
-    return FastAPI(
+    app = FastAPI(
         title="Ancient Greece Student Chatbot",
         version="0.1.0",
         openapi_url="/openapi.json",
     )
+    app.include_router(auth_router, prefix="/api/v1")
+    app.include_router(users_router, prefix="/api/v1")
+    app.include_router(admin_router, prefix="/api/v1")
+    return app
 
 
 app = create_app()
