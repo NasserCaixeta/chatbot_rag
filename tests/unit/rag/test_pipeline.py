@@ -37,5 +37,7 @@ def test_no_evidence_message_is_localized() -> None:
 def test_citations_must_come_from_retrieved_points() -> None:
     evidence = [chunk("p1", 0.9)]
     assert validate_citations(["p1"], evidence)[0].title == "História"
+    with pytest.raises(InvalidCitation, match="at least one"):
+        validate_citations([], evidence)
     with pytest.raises(InvalidCitation):
         validate_citations(["invented"], evidence)

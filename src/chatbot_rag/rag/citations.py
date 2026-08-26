@@ -7,6 +7,8 @@ class InvalidCitation(Exception):
 
 
 def validate_citations(point_ids: list[str], evidence: list[RetrievedChunk]) -> list[SourceCitation]:
+    if evidence and not point_ids:
+        raise InvalidCitation("at least one retrieved point must be cited")
     allowed = {item.point_id: item for item in evidence}
     if any(point_id not in allowed for point_id in point_ids):
         raise InvalidCitation("model cited evidence that was not retrieved")

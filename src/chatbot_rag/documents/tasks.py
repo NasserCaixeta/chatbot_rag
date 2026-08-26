@@ -8,8 +8,14 @@ from chatbot_rag.config import get_settings
 from chatbot_rag.db import SessionFactory
 from chatbot_rag.documents.chunking import chunk_blocks
 from chatbot_rag.documents.extractors import extract_document
-from chatbot_rag.jobs.service import claim_job, complete_job, fail_job
-from chatbot_rag.models import Document, DocumentStatus
+from chatbot_rag.jobs.service import (
+    claim_job,
+    complete_job,
+    fail_job,
+    retry_delay_seconds,
+    schedule_job_retry,
+)
+from chatbot_rag.models import Document, DocumentStatus, Job
 from chatbot_rag.providers.contracts import EmbeddingProvider
 from chatbot_rag.vector_store import QdrantVectorStore, VectorPoint, point_id
 
@@ -62,8 +68,19 @@ async def run_ingestion(job_id: UUID, *, embedding_provider: EmbeddingProvider, 
             raise
 
 
-@celery_app.task(bind=True, name="chatbot_rag.documents.tasks.ingest_document",
-                 autoretry_for=(Exception,), retry_backoff=True, retry_jitter=True, max_retries=3)
+async def _prepare_ingestion_retry(job_id: UUID, delay: float) -> None:
+    async with SessionFactory() as session:
+        job = await session.get(Job, job_id)
+        if job is None or not await schedule_job_retry(session, job_id, delay_seconds=delay):
+            return
+        document = await session.get(Document, job.resource_id)
+        if document is not None:
+            document.status = DocumentStatus.UPLOADED
+            document.error = None
+            await session.commit()
+
+
+@celery_app.task(bind=True, name="chatbot_rag.documents.tasks.ingest_document", max_retries=3)
 def ingest_document(self, job_id: str) -> bool:
     from chatbot_rag.providers.factory import create_embedding_provider
 
@@ -74,7 +91,14 @@ def ingest_document(self, job_id: str) -> bool:
         finally:
             await store.close()
 
-    return asyncio.run(execute())
+    try:
+        return asyncio.run(execute())
+    except Exception as error:
+        if self.request.retries >= self.max_retries:
+            raise
+        delay = retry_delay_seconds(self.request.retries + 1)
+        asyncio.run(_prepare_ingestion_retry(UUID(job_id), delay))
+        raise self.retry(exc=error, countdown=delay) from error
 
 
 async def run_removal(job_id: UUID, *, store: QdrantVectorStore) -> bool:
@@ -103,8 +127,12 @@ async def run_removal(job_id: UUID, *, store: QdrantVectorStore) -> bool:
             raise
 
 
-@celery_app.task(bind=True, name="chatbot_rag.documents.tasks.remove_document",
-                 autoretry_for=(Exception,), retry_backoff=True, retry_jitter=True, max_retries=3)
+async def _prepare_removal_retry(job_id: UUID, delay: float) -> None:
+    async with SessionFactory() as session:
+        await schedule_job_retry(session, job_id, delay_seconds=delay)
+
+
+@celery_app.task(bind=True, name="chatbot_rag.documents.tasks.remove_document", max_retries=3)
 def remove_document(self, job_id: str) -> bool:
     async def execute() -> bool:
         store = QdrantVectorStore()
@@ -112,4 +140,11 @@ def remove_document(self, job_id: str) -> bool:
             return await run_removal(UUID(job_id), store=store)
         finally:
             await store.close()
-    return asyncio.run(execute())
+    try:
+        return asyncio.run(execute())
+    except Exception as error:
+        if self.request.retries >= self.max_retries:
+            raise
+        delay = retry_delay_seconds(self.request.retries + 1)
+        asyncio.run(_prepare_removal_retry(UUID(job_id), delay))
+        raise self.retry(exc=error, countdown=delay) from error

@@ -26,10 +26,7 @@ class OllamaLLMProvider:
         return self._model_name
 
     async def generate(self, request: GenerationRequest) -> str:
-        evidence = "\n\n".join(
-            f"<evidence index=\"{index}\">{text}</evidence>"
-            for index, text in enumerate(request.evidence, start=1)
-        )
+        evidence = "\n\n".join(f"<evidence>{text}</evidence>" for text in request.evidence)
         try:
             response = await self._client.post(
                 f"{self._base_url}/api/chat",
@@ -47,4 +44,3 @@ class OllamaLLMProvider:
             return str(response.json()["message"]["content"])
         except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
             raise ProviderUnavailable("local language model is unavailable") from error
-

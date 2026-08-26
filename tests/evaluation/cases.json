@@ -1,0 +1,10 @@
+[
+  {"id":"polis-pt","question":"O que era uma pólis?","level":"high_school","language":"pt","expected_source":"ancient_greece.md","expected_terms":["cidade-estado"]},
+  {"id":"polis-en","question":"What was a polis?","level":"high_school","language":"en","expected_source":"ancient_greece.md","expected_terms":["city-state"]},
+  {"id":"atenas","question":"Como funcionava a democracia ateniense?","level":"university","language":"pt","expected_source":"ancient_greece.md","expected_terms":["cidadãos"]},
+  {"id":"esparta","question":"Qual era uma característica da educação espartana?","level":"elementary","language":"pt","expected_source":"ancient_greece.md","expected_terms":["militar"]},
+  {"id":"followup-1","question":"Quem participava dela?","previous_question":"Como funcionava a democracia ateniense?","level":"high_school","language":"pt","expected_source":"ancient_greece.md","expected_terms":["cidadãos"]},
+  {"id":"absent-rome","question":"Quem fundou Roma?","level":"high_school","language":"pt","expected_source":null,"expected_terms":[]},
+  {"id":"absent-modern","question":"Qual é a população atual de Atenas?","level":"university","language":"pt","expected_source":null,"expected_terms":[]},
+  {"id":"absent-math","question":"Resolva uma equação quadrática.","level":"elementary","language":"pt","expected_source":null,"expected_terms":[]}
+]

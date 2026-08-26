@@ -1,6 +1,10 @@
+import json
+
+import httpx
 import pytest
 
 from chatbot_rag.providers.contracts import GenerationRequest
+from chatbot_rag.providers.ollama import OllamaLLMProvider
 from chatbot_rag.providers.sentence_transformers import SentenceTransformerEmbeddingProvider
 
 
@@ -36,3 +40,23 @@ async def test_multilingual_e5_uses_query_and_passage_prefixes() -> None:
 
     assert model.calls == [["passage: Atenas"], ["query: democracia"]]
     assert provider.dimension == 3
+
+
+@pytest.mark.asyncio
+async def test_ollama_does_not_add_competing_numeric_citation_ids() -> None:
+    captured: dict = {}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        captured.update(json.loads(request.content))
+        return httpx.Response(200, json={"message": {"content": "Resposta [source-id]."}})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    provider = OllamaLLMProvider(client=client, base_url="http://ollama", model_name="test")
+    await provider.generate(
+        GenerationRequest(system="cite", evidence=["[source-id] texto"], question="pergunta")
+    )
+    user_content = captured["messages"][1]["content"]
+
+    assert "<evidence>[source-id] texto</evidence>" in user_content
+    assert 'index="1"' not in user_content
+    await client.aclose()

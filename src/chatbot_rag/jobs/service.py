@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chatbot_rag.models import Job, JobStatus, JobType
@@ -16,6 +16,7 @@ async def claim_job(session: AsyncSession, job_id: UUID) -> Job | None:
         .values(
             status=JobStatus.PROCESSING,
             started_at=datetime.now(UTC),
+            next_retry_at=None,
             attempts=Job.attempts + 1,
         )
         .returning(Job)
@@ -60,6 +61,22 @@ async def fail_job(session: AsyncSession, job_id: UUID, public_error: str) -> bo
     return outcome.rowcount == 1
 
 
+async def schedule_job_retry(session: AsyncSession, job_id: UUID, *, delay_seconds: float) -> bool:
+    statement = (
+        update(Job)
+        .where(Job.id == job_id, Job.status == JobStatus.FAILED)
+        .values(
+            status=JobStatus.PENDING,
+            error=None,
+            completed_at=None,
+            next_retry_at=datetime.now(UTC) + timedelta(seconds=delay_seconds),
+        )
+    )
+    outcome = await session.execute(statement)
+    await session.commit()
+    return outcome.rowcount == 1
+
+
 def retry_delay_seconds(attempt: int) -> float:
     base = min(300, 2 ** max(attempt, 1))
     return base + random.uniform(0, base * 0.2)
@@ -77,6 +94,7 @@ async def pending_jobs_for_reconciliation(
                 select(Job).where(
                     Job.status == JobStatus.PENDING,
                     Job.created_at < cutoff,
+                    or_(Job.next_retry_at.is_(None), Job.next_retry_at <= datetime.now(UTC)),
                 )
             )
         ).all()
@@ -89,4 +107,3 @@ def task_name_for(job_type: JobType) -> str:
         JobType.INGESTION: "chatbot_rag.documents.tasks.ingest_document",
         JobType.DOCUMENT_REMOVAL: "chatbot_rag.documents.tasks.remove_document",
     }[job_type]
-

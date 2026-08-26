@@ -7,8 +7,14 @@ from sqlalchemy import select
 
 from chatbot_rag.celery_app import celery_app
 from chatbot_rag.db import SessionFactory
-from chatbot_rag.jobs.service import claim_job, complete_job, fail_job
-from chatbot_rag.models import Conversation, JobStatus, Message, MessageRole, User
+from chatbot_rag.jobs.service import (
+    claim_job,
+    complete_job,
+    fail_job,
+    retry_delay_seconds,
+    schedule_job_retry,
+)
+from chatbot_rag.models import Conversation, Job, JobStatus, Message, MessageRole, User
 from chatbot_rag.providers.contracts import EmbeddingProvider, LLMProvider
 from chatbot_rag.rag.citations import validate_citations
 from chatbot_rag.rag.prompts import build_generation_request, insufficiency_message
@@ -75,8 +81,19 @@ async def run_chat(job_id: UUID, *, embeddings: EmbeddingProvider, llm: LLMProvi
             raise
 
 
-@celery_app.task(bind=True, name="chatbot_rag.rag.tasks.process_chat",
-                 autoretry_for=(Exception,), retry_backoff=True, retry_jitter=True, max_retries=3)
+async def _prepare_chat_retry(job_id: UUID, delay: float) -> None:
+    async with SessionFactory() as session:
+        job = await session.get(Job, job_id)
+        if job is None or not await schedule_job_retry(session, job_id, delay_seconds=delay):
+            return
+        question = await session.get(Message, job.resource_id)
+        if question is not None:
+            question.status = JobStatus.PENDING
+            question.completed_at = None
+            await session.commit()
+
+
+@celery_app.task(bind=True, name="chatbot_rag.rag.tasks.process_chat", max_retries=3)
 def process_chat(self, job_id: str) -> bool:
     from chatbot_rag.providers.factory import create_embedding_provider, create_llm_provider
 
@@ -87,5 +104,11 @@ def process_chat(self, job_id: str) -> bool:
                                   llm=create_llm_provider(), store=store)
         finally:
             await store.close()
-    return asyncio.run(execute())
-
+    try:
+        return asyncio.run(execute())
+    except Exception as error:
+        if self.request.retries >= self.max_retries:
+            raise
+        delay = retry_delay_seconds(self.request.retries + 1)
+        asyncio.run(_prepare_chat_retry(UUID(job_id), delay))
+        raise self.retry(exc=error, countdown=delay) from error
