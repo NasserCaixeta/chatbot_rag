@@ -8,6 +8,7 @@ os.environ["RAG_ENVIRONMENT"] = "test"
 os.environ["RAG_DATABASE_URL"] = "postgresql+asyncpg://rag:rag@localhost:5432/rag"
 os.environ["RAG_REDIS_BROKER_URL"] = "redis://localhost:6379/0"
 os.environ["RAG_REDIS_CACHE_URL"] = "redis://localhost:6379/1"
+os.environ["RAG_QDRANT_URL"] = "http://localhost:6333"
 os.environ["RAG_UPLOAD_DIR"] = "/tmp/chatbot-rag-test-uploads"
 
 

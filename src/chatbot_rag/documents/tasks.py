@@ -1,12 +1,80 @@
+import asyncio
+from pathlib import Path
+from uuid import UUID
+
 from chatbot_rag.celery_app import celery_app
+from chatbot_rag.db import SessionFactory
+from chatbot_rag.documents.chunking import chunk_blocks
+from chatbot_rag.documents.extractors import extract_document
+from chatbot_rag.jobs.service import claim_job, complete_job, fail_job
+from chatbot_rag.models import Document, DocumentStatus
+from chatbot_rag.providers.contracts import EmbeddingProvider
+from chatbot_rag.vector_store import QdrantVectorStore, VectorPoint, point_id
 
 
-@celery_app.task(name="chatbot_rag.documents.tasks.ingest_document")
-def ingest_document(job_id: str) -> str:
-    return job_id
+async def run_ingestion(job_id: UUID, *, embedding_provider: EmbeddingProvider, store: QdrantVectorStore) -> bool:
+    async with SessionFactory() as session:
+        job = await claim_job(session, job_id)
+        if job is None:
+            return False
+        document = await session.get(Document, job.resource_id)
+        if document is None:
+            await fail_job(session, job_id, "document not found")
+            return False
+        try:
+            document.status = DocumentStatus.EXTRACTING
+            await session.commit()
+            blocks = extract_document(Path(document.storage_path), document.media_type)
+            chunks = chunk_blocks(blocks, tokenizer=str.split, target_tokens=700, overlap_tokens=100)
+            if not chunks:
+                raise ValueError("document contains no indexable text")
+            document.status = DocumentStatus.EMBEDDING
+            await session.commit()
+            vectors = await embedding_provider.embed_documents([chunk.text for chunk in chunks])
+            await store.ensure_collection(embedding_provider.dimension)
+            await store.upsert([
+                VectorPoint(
+                    id=point_id(document.id, document.ingestion_version, chunk.index),
+                    vector=vector,
+                    payload={"document_id": str(document.id), "title": document.original_name,
+                             "page": chunk.page, "text": chunk.text, "language": "und",
+                             "chunk_index": chunk.index, "ingestion_version": document.ingestion_version,
+                             "embedding_model": embedding_provider.model_name},
+                )
+                for chunk, vector in zip(chunks, vectors, strict=True)
+            ])
+            indexed_count = await store.count(document.id)
+            if indexed_count != len(chunks):
+                raise RuntimeError("vector count does not match extracted chunks")
+            document.status = DocumentStatus.READY
+            document.chunk_count = indexed_count
+            document.page_count = max((block.page or 0 for block in blocks), default=0)
+            await session.commit()
+            await complete_job(session, job_id, {"document_id": str(document.id), "chunks": indexed_count})
+            return True
+        except Exception:
+            document.status = DocumentStatus.FAILED
+            document.error = "document ingestion failed"
+            await session.commit()
+            await fail_job(session, job_id, "document ingestion failed")
+            raise
+
+
+@celery_app.task(bind=True, name="chatbot_rag.documents.tasks.ingest_document",
+                 autoretry_for=(Exception,), retry_backoff=True, retry_jitter=True, max_retries=3)
+def ingest_document(self, job_id: str) -> bool:
+    from chatbot_rag.providers.factory import create_embedding_provider
+
+    async def execute() -> bool:
+        store = QdrantVectorStore()
+        try:
+            return await run_ingestion(UUID(job_id), embedding_provider=create_embedding_provider(), store=store)
+        finally:
+            await store.close()
+
+    return asyncio.run(execute())
 
 
 @celery_app.task(name="chatbot_rag.documents.tasks.remove_document")
 def remove_document(job_id: str) -> str:
     return job_id
-
