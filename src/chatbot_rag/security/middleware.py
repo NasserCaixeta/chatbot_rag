@@ -1,6 +1,7 @@
 from uuid import uuid4
 
 import jwt
+import structlog.contextvars
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -16,9 +17,14 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         request_id = request.headers.get("X-Request-ID") or str(uuid4())
         request.state.request_id = request_id
-        response = await call_next(request)
-        response.headers["X-Request-ID"] = request_id
-        return response
+        structlog.contextvars.clear_contextvars()
+        structlog.contextvars.bind_contextvars(request_id=request_id)
+        try:
+            response = await call_next(request)
+            response.headers["X-Request-ID"] = request_id
+            return response
+        finally:
+            structlog.contextvars.clear_contextvars()
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -60,4 +66,3 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             except jwt.InvalidTokenError:
                 pass
         return request.client.host if request.client else "unknown"
-
