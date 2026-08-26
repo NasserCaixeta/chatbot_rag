@@ -1,0 +1,91 @@
+import asyncio
+import re
+from datetime import UTC, datetime
+from uuid import UUID
+
+from sqlalchemy import select
+
+from chatbot_rag.celery_app import celery_app
+from chatbot_rag.db import SessionFactory
+from chatbot_rag.jobs.service import claim_job, complete_job, fail_job
+from chatbot_rag.models import Conversation, JobStatus, Message, MessageRole, User
+from chatbot_rag.providers.contracts import EmbeddingProvider, LLMProvider
+from chatbot_rag.rag.citations import validate_citations
+from chatbot_rag.rag.prompts import build_generation_request, insufficiency_message
+from chatbot_rag.rag.retrieval import retrieve
+from chatbot_rag.vector_store import QdrantVectorStore
+
+
+async def run_chat(job_id: UUID, *, embeddings: EmbeddingProvider, llm: LLMProvider,
+                   store: QdrantVectorStore) -> bool:
+    async with SessionFactory() as session:
+        job = await claim_job(session, job_id)
+        if job is None:
+            return False
+        question = await session.get(Message, job.resource_id)
+        if question is None:
+            await fail_job(session, job_id, "question not found")
+            return False
+        conversation = await session.get(Conversation, question.conversation_id)
+        user = await session.get(User, conversation.user_id) if conversation else None
+        if conversation is None or user is None:
+            await fail_job(session, job_id, "conversation not found")
+            return False
+        try:
+            question.status = JobStatus.PROCESSING
+            await session.commit()
+            evidence = await retrieve(question.content, embeddings, store)
+            if not evidence:
+                answer_text = insufficiency_message(question.language)
+                citations = []
+                provider_name, model_name = "system", "no-evidence"
+            else:
+                history = list((await session.scalars(
+                    select(Message).where(Message.conversation_id == conversation.id,
+                                          Message.id != question.id)
+                    .order_by(Message.created_at.desc()).limit(8))).all())
+                contextual_question = "\n".join(
+                    [f"Previous {item.role.value}: {item.content}" for item in reversed(history)]
+                    + [f"Current question: {question.content}"])
+                generated = await llm.generate(build_generation_request(
+                    contextual_question, evidence, user.education_level, question.language))
+                cited_ids = re.findall(r"\[([^\]]+)\]", generated)
+                citations = validate_citations(cited_ids, evidence)
+                answer_text = generated
+                provider_name, model_name = llm.name, llm.model_name
+            assistant = Message(conversation_id=conversation.id, response_to_message_id=question.id,
+                                role=MessageRole.ASSISTANT, content=answer_text,
+                                language=question.language, status=JobStatus.COMPLETED,
+                                provider=provider_name, model=model_name,
+                                sources=[item.model_dump() for item in citations],
+                                completed_at=datetime.now(UTC))
+            session.add(assistant)
+            question.status = JobStatus.COMPLETED
+            question.completed_at = datetime.now(UTC)
+            await session.commit()
+            await complete_job(session, job_id, {"message_id": str(assistant.id),
+                                                "answer": answer_text,
+                                                "sources": [item.model_dump() for item in citations]})
+            return True
+        except Exception:
+            await session.rollback()
+            question.status = JobStatus.FAILED
+            await session.commit()
+            await fail_job(session, job_id, "chat processing failed")
+            raise
+
+
+@celery_app.task(bind=True, name="chatbot_rag.rag.tasks.process_chat",
+                 autoretry_for=(Exception,), retry_backoff=True, retry_jitter=True, max_retries=3)
+def process_chat(self, job_id: str) -> bool:
+    from chatbot_rag.providers.factory import create_embedding_provider, create_llm_provider
+
+    async def execute() -> bool:
+        store = QdrantVectorStore()
+        try:
+            return await run_chat(UUID(job_id), embeddings=create_embedding_provider(),
+                                  llm=create_llm_provider(), store=store)
+        finally:
+            await store.close()
+    return asyncio.run(execute())
+
