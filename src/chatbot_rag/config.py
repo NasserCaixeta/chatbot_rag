@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     upload_max_bytes: int = 25 * 1024 * 1024
     upload_dir: str = "/data/uploads"
     frontend_origin: str = "http://localhost:5173"
+    allowed_hosts: str = "localhost,127.0.0.1,test,api"
 
 
 @lru_cache

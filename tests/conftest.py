@@ -2,6 +2,7 @@ import os
 
 import httpx
 import pytest
+from redis.asyncio import Redis
 from sqlalchemy import text
 
 os.environ["RAG_ENVIRONMENT"] = "test"
@@ -16,6 +17,8 @@ os.environ["RAG_UPLOAD_DIR"] = "/tmp/chatbot-rag-test-uploads"
 async def clean_database():
     from chatbot_rag.db import engine
 
+    redis = Redis.from_url(os.environ["RAG_REDIS_CACHE_URL"], decode_responses=True)
+    await redis.flushdb()
     async with engine.begin() as connection:
         await connection.execute(
             text(
@@ -24,6 +27,8 @@ async def clean_database():
             )
         )
     yield
+    await redis.flushdb()
+    await redis.aclose()
 
 
 @pytest.fixture
