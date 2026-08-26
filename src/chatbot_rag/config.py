@@ -18,8 +18,12 @@ class Settings(BaseSettings):
     qdrant_url: str = "http://qdrant:6333"
     qdrant_collection: str = "ancient_greece"
     ollama_url: str = "http://ollama:11434"
+    llm_provider: str = "ollama"
     llm_model: str = "qwen2.5:3b"
     embedding_model: str = "intfloat/multilingual-e5-base"
+    external_llm_url: str | None = None
+    external_llm_key: SecretStr | None = None
+    external_llm_model: str | None = None
     jwt_secret: SecretStr = SecretStr("replace-this-local-secret-before-sharing")
     jwt_access_minutes: int = 15
     jwt_refresh_days: int = 7
