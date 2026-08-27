@@ -29,5 +29,4 @@ async def retrieve(question: str, embeddings: EmbeddingProvider, store: QdrantVe
                        page=hit.payload.get("page"))
         for hit in hits
     ]
-    return select_evidence(candidates, threshold=threshold, limit=5)
-
+    return select_evidence(candidates, threshold=threshold, limit=1)

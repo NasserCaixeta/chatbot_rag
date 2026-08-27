@@ -1,4 +1,3 @@
-import asyncio
 import re
 from datetime import UTC, datetime
 from uuid import UUID
@@ -16,10 +15,11 @@ from chatbot_rag.jobs.service import (
 )
 from chatbot_rag.models import Conversation, Job, JobStatus, Message, MessageRole, User
 from chatbot_rag.providers.contracts import EmbeddingProvider, LLMProvider
-from chatbot_rag.rag.citations import validate_citations
+from chatbot_rag.rag.citations import add_fallback_citation, validate_citations
 from chatbot_rag.rag.prompts import build_generation_request, insufficiency_message
 from chatbot_rag.rag.retrieval import retrieve
 from chatbot_rag.vector_store import QdrantVectorStore
+from chatbot_rag.worker_runtime import run_async_task
 
 
 async def run_chat(job_id: UUID, *, embeddings: EmbeddingProvider, llm: LLMProvider,
@@ -49,12 +49,13 @@ async def run_chat(job_id: UUID, *, embeddings: EmbeddingProvider, llm: LLMProvi
                 history = list((await session.scalars(
                     select(Message).where(Message.conversation_id == conversation.id,
                                           Message.id != question.id)
-                    .order_by(Message.created_at.desc()).limit(8))).all())
+                    .order_by(Message.created_at.desc()).limit(4))).all())
                 contextual_question = "\n".join(
-                    [f"Previous {item.role.value}: {item.content}" for item in reversed(history)]
+                    [f"Previous {item.role.value}: {item.content[:800]}" for item in reversed(history)]
                     + [f"Current question: {question.content}"])
                 generated = await llm.generate(build_generation_request(
                     contextual_question, evidence, user.education_level, question.language))
+                generated = add_fallback_citation(generated, evidence)
                 cited_ids = re.findall(r"\[([^\]]+)\]", generated)
                 citations = validate_citations(cited_ids, evidence)
                 answer_text = generated
@@ -105,10 +106,10 @@ def process_chat(self, job_id: str) -> bool:
         finally:
             await store.close()
     try:
-        return asyncio.run(execute())
+        return run_async_task(execute())
     except Exception as error:
         if self.request.retries >= self.max_retries:
             raise
         delay = retry_delay_seconds(self.request.retries + 1)
-        asyncio.run(_prepare_chat_retry(UUID(job_id), delay))
+        run_async_task(_prepare_chat_retry(UUID(job_id), delay))
         raise self.retry(exc=error, countdown=delay) from error

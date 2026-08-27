@@ -48,11 +48,33 @@ LLM por um endpoint OpenAI-compatible com as variáveis `RAG_EXTERNAL_LLM_*`, se
 Cada worker usa concorrência 1 por padrão para caber no limite de memória comum do Docker Desktop
 em MacBooks; aumente somente depois de medir RAM e latência.
 O primeiro processamento baixa o modelo de embeddings; o cache persiste no volume `model_cache`.
+O Compose aquece o Qwen antes de iniciar o worker de chat e o mantém residente. Em Macs com memória
+limitada, os workers reciclam o processo filho após cada tarefa para devolver a RAM usada pelo
+modelo de embeddings.
 
 Não há streaming: o cliente acompanha o job. A meta de uma resposta típica, com modelo já aquecido,
 é menos de 60 segundos no hardware recomendado; isso é uma meta operacional, não uma garantia.
 Para medir, aqueça o modelo com uma pergunta, execute novamente o mesmo fluxo e registre o tempo
 entre o `202` e `completed`, junto com CPU, RAM, GPU e quantização usados.
+
+## Corpus da Grécia Antiga
+
+`corpus/raw/` preserva as fontes baixadas; `corpus/ready/` contém dez sínteses didáticas em português,
+organizadas por tema e prontas para indexação. O arquivo `00_fontes_escopo_e_cronologia.md` documenta
+recorte, limitações, autoria e licenças e, por isso, não é enviado como conteúdo de resposta.
+
+Depois de criar o administrador, carregue os dez documentos exclusivamente pela API idempotente:
+
+```bash
+RAG_ADMIN_PASSWORD='sua-senha-local' uv run python scripts/load_corpus.py
+```
+
+O carregador renova tokens expirados, acompanha cada job e só termina quando todos estiverem
+indexados. Para um smoke test real com estudante, histórico, Ollama e citações:
+
+```bash
+RAG_STUDENT_PASSWORD='outra-senha-local' uv run python scripts/smoke_test_live.py
+```
 
 ## Testes e avaliação
 
@@ -64,6 +86,9 @@ make test-integration
 make evaluate
 make lint
 ```
+
+Os testes criam e usam `rag_test`, Redis DB 15 e a coleção `ancient_greece_test`; não limpam o banco,
+o cache ou a coleção da execução local.
 
 O cenário end-to-end usa providers determinísticos, mas PostgreSQL, Redis, Qdrant, upload,
 chunking, persistência, recuperação e citações reais. Assim a CI não depende de downloads grandes

@@ -1,20 +1,48 @@
+import asyncio
 import os
 
+import asyncpg
 import httpx
 import pytest
 from redis.asyncio import Redis
 from sqlalchemy import text
 
 os.environ["RAG_ENVIRONMENT"] = "test"
-os.environ["RAG_DATABASE_URL"] = "postgresql+asyncpg://rag:rag@localhost:5432/rag"
+os.environ["RAG_DATABASE_URL"] = "postgresql+asyncpg://rag:rag@localhost:5432/rag_test"
 os.environ["RAG_REDIS_BROKER_URL"] = "redis://localhost:6379/0"
-os.environ["RAG_REDIS_CACHE_URL"] = "redis://localhost:6379/1"
+os.environ["RAG_REDIS_CACHE_URL"] = "redis://localhost:6379/15"
 os.environ["RAG_QDRANT_URL"] = "http://localhost:6333"
+os.environ["RAG_QDRANT_COLLECTION"] = "ancient_greece_test"
 os.environ["RAG_UPLOAD_DIR"] = "/tmp/chatbot-rag-test-uploads"
 
 
+@pytest.fixture(scope="session")
+def prepare_test_database():
+    from chatbot_rag.db import Base, dispose_engine, engine
+    from chatbot_rag import models  # noqa: F401
+
+    async def prepare() -> None:
+        connection = await asyncpg.connect(
+            user="rag", password="rag", host="localhost", port=5432, database="postgres"
+        )
+        try:
+            exists = await connection.fetchval(
+                "SELECT 1 FROM pg_database WHERE datname = 'rag_test'"
+            )
+            if exists is None:
+                await connection.execute("CREATE DATABASE rag_test")
+        finally:
+            await connection.close()
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+
+    asyncio.run(prepare())
+    yield
+    asyncio.run(dispose_engine())
+
+
 @pytest.fixture
-async def clean_database():
+async def clean_database(prepare_test_database):
     from chatbot_rag.db import engine
 
     redis = Redis.from_url(os.environ["RAG_REDIS_CACHE_URL"], decode_responses=True)

@@ -13,9 +13,10 @@ class OllamaLLMProvider:
         model_name: str | None = None,
     ) -> None:
         settings = get_settings()
-        self._client = client or httpx.AsyncClient(timeout=60)
+        self._client = client or httpx.AsyncClient(timeout=settings.ollama_timeout_seconds)
         self._base_url = (base_url or settings.ollama_url).rstrip("/")
         self._model_name = model_name or settings.llm_model
+        self._max_output_tokens = settings.ollama_max_output_tokens
 
     @property
     def name(self) -> str:
@@ -33,7 +34,12 @@ class OllamaLLMProvider:
                 json={
                     "model": self._model_name,
                     "stream": False,
-                    "options": {"temperature": request.temperature},
+                    "keep_alive": "30m",
+                    "options": {
+                        "temperature": request.temperature,
+                        "num_ctx": 4096,
+                        "num_predict": self._max_output_tokens,
+                    },
                     "messages": [
                         {"role": "system", "content": request.system},
                         {"role": "user", "content": f"{evidence}\n\nQuestion: {request.question}"},

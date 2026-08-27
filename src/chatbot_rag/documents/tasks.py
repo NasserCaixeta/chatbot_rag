@@ -1,4 +1,3 @@
-import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -18,6 +17,7 @@ from chatbot_rag.jobs.service import (
 from chatbot_rag.models import Document, DocumentStatus, Job
 from chatbot_rag.providers.contracts import EmbeddingProvider
 from chatbot_rag.vector_store import QdrantVectorStore, VectorPoint, point_id
+from chatbot_rag.worker_runtime import run_async_task
 
 
 async def run_ingestion(job_id: UUID, *, embedding_provider: EmbeddingProvider, store: QdrantVectorStore) -> bool:
@@ -92,12 +92,12 @@ def ingest_document(self, job_id: str) -> bool:
             await store.close()
 
     try:
-        return asyncio.run(execute())
+        return run_async_task(execute())
     except Exception as error:
         if self.request.retries >= self.max_retries:
             raise
         delay = retry_delay_seconds(self.request.retries + 1)
-        asyncio.run(_prepare_ingestion_retry(UUID(job_id), delay))
+        run_async_task(_prepare_ingestion_retry(UUID(job_id), delay))
         raise self.retry(exc=error, countdown=delay) from error
 
 
@@ -141,10 +141,10 @@ def remove_document(self, job_id: str) -> bool:
         finally:
             await store.close()
     try:
-        return asyncio.run(execute())
+        return run_async_task(execute())
     except Exception as error:
         if self.request.retries >= self.max_retries:
             raise
         delay = retry_delay_seconds(self.request.retries + 1)
-        asyncio.run(_prepare_removal_retry(UUID(job_id), delay))
+        run_async_task(_prepare_removal_retry(UUID(job_id), delay))
         raise self.retry(exc=error, countdown=delay) from error

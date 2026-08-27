@@ -6,6 +6,12 @@ class InvalidCitation(Exception):
     pass
 
 
+def add_fallback_citation(answer: str, evidence: list[RetrievedChunk]) -> str:
+    if not evidence or "[" in answer:
+        return answer
+    return f"{answer.rstrip()} [{evidence[0].point_id}]"
+
+
 def validate_citations(point_ids: list[str], evidence: list[RetrievedChunk]) -> list[SourceCitation]:
     if evidence and not point_ids:
         raise InvalidCitation("at least one retrieved point must be cited")

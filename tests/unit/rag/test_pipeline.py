@@ -1,7 +1,7 @@
 import pytest
 
 from chatbot_rag.models import EducationLevel
-from chatbot_rag.rag.citations import InvalidCitation, validate_citations
+from chatbot_rag.rag.citations import InvalidCitation, add_fallback_citation, validate_citations
 from chatbot_rag.rag.prompts import build_generation_request, insufficiency_message
 from chatbot_rag.rag.retrieval import RetrievedChunk, select_evidence
 
@@ -25,6 +25,7 @@ def test_prompt_adapts_level_and_keeps_evidence_separate() -> None:
     request = build_generation_request("O que era uma pólis?", [chunk("p1", 0.9)],
                                        EducationLevel.ELEMENTARY, "pt")
     assert "linguagem simples" in request.system
+    assert "150 palavras" in request.system
     assert "text p1" not in request.system
     assert request.evidence == ["[p1] text p1"]
 
@@ -41,3 +42,10 @@ def test_citations_must_come_from_retrieved_points() -> None:
         validate_citations([], evidence)
     with pytest.raises(InvalidCitation):
         validate_citations(["invented"], evidence)
+
+
+def test_missing_citation_uses_best_retrieved_point() -> None:
+    evidence = [chunk("best", 0.9), chunk("second", 0.8)]
+
+    assert add_fallback_citation("Resposta.", evidence) == "Resposta. [best]"
+    assert add_fallback_citation("Resposta [second].", evidence) == "Resposta [second]."
