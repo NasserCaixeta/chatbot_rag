@@ -87,3 +87,15 @@ async def rotate_refresh_token(session: AsyncSession, token: str) -> TokenPair:
     record.revoked_at = datetime.now(UTC)
     return await issue_tokens(session, user)
 
+
+async def revoke_refresh_token(session: AsyncSession, token: str) -> None:
+    record = await session.scalar(
+        select(RefreshToken).where(
+            RefreshToken.token_hash == _refresh_digest(token),
+            RefreshToken.revoked_at.is_(None),
+        )
+    )
+    if record is None:
+        return
+    record.revoked_at = datetime.now(UTC)
+    await session.commit()

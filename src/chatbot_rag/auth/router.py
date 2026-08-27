@@ -18,6 +18,7 @@ from chatbot_rag.auth.service import (
     authenticate,
     create_user,
     issue_tokens,
+    revoke_refresh_token,
     rotate_refresh_token,
 )
 from chatbot_rag.models import UserRole
@@ -50,6 +51,16 @@ async def refresh(request: RefreshRequest, session: SessionDependency) -> TokenP
         return await rotate_refresh_token(session, request.refresh_token)
     except InvalidCredentials:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid refresh token") from None
+
+
+@auth_router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(request: RefreshRequest, session: SessionDependency) -> None:
+    await revoke_refresh_token(session, request.refresh_token)
+
+
+@users_router.get("/me", response_model=UserRead)
+async def current_profile(user: CurrentUser) -> UserRead:
+    return UserRead.model_validate(user)
 
 
 @users_router.patch("/me", response_model=UserRead)
@@ -89,4 +100,3 @@ async def create_admin(
         return UserRead.model_validate(await create_user(session, request, role=UserRole.ADMIN))
     except EmailAlreadyRegistered:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="email already registered") from None
-
