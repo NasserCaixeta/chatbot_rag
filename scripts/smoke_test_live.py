@@ -46,7 +46,10 @@ class ApiClient:
         return await self.client.request(method, path, headers=headers, **kwargs)
 
 
-async def wait_for_job(api: ApiClient, job_id: str, *, timeout: float = 120) -> tuple[dict, float]:
+async def wait_for_job(
+    api: ApiClient, job_id: str, *, timeout: float | None = None
+) -> tuple[dict, float]:
+    timeout = timeout or float(os.getenv("RAG_SMOKE_JOB_TIMEOUT", "300"))
     started = time.monotonic()
     while time.monotonic() - started < timeout:
         response = await api.request("GET", f"/api/v1/jobs/{job_id}")
@@ -98,7 +101,10 @@ async def main(*, questions: tuple[str, ...] = QUESTIONS, include_out_of_scope: 
             result = job["result"] or {}
             titles = [source["title"] for source in result.get("sources", [])]
             print(f"\nPERGUNTA: {question}")
-            print(f"TEMPO: {elapsed:.1f}s | FONTES: {titles}")
+            print(
+                f"TEMPO: {elapsed:.1f}s | ROTA: {result.get('rag_route')} | "
+                f"MODELO: {result.get('model')} | FONTES: {titles}"
+            )
             print(f"RESPOSTA: {result.get('answer')}", flush=True)
 
         if include_out_of_scope:

@@ -1,4 +1,5 @@
 import re
+import time
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -14,17 +15,23 @@ from chatbot_rag.jobs.service import (
     schedule_job_retry,
 )
 from chatbot_rag.models import Conversation, Job, JobStatus, Message, MessageRole, User
+from chatbot_rag.observability import GENERATION_DURATION
 from chatbot_rag.providers.contracts import EmbeddingProvider, LLMProvider
 from chatbot_rag.rag.citations import add_fallback_citation, validate_citations
-from chatbot_rag.rag.overviews import build_canonical_overview
-from chatbot_rag.rag.prompts import build_generation_request, insufficiency_message
-from chatbot_rag.rag.retrieval import retrieve
+from chatbot_rag.rag.prompts import (
+    build_deep_generation_request,
+    build_generation_request,
+    expand_deep_citation_aliases,
+    insufficiency_message,
+)
+from chatbot_rag.rag.retrieval import retrieve, retrieve_deep
+from chatbot_rag.rag.routing import RagRoute, classify_rag_route
 from chatbot_rag.vector_store import QdrantVectorStore
 from chatbot_rag.worker_runtime import run_async_task
 
 
 async def run_chat(job_id: UUID, *, embeddings: EmbeddingProvider, llm: LLMProvider,
-                   store: QdrantVectorStore) -> bool:
+                   store: QdrantVectorStore, deep_llm: LLMProvider | None = None) -> bool:
     async with SessionFactory() as session:
         job = await claim_job(session, job_id)
         if job is None:
@@ -41,38 +48,56 @@ async def run_chat(job_id: UUID, *, embeddings: EmbeddingProvider, llm: LLMProvi
         try:
             question.status = JobStatus.PROCESSING
             await session.commit()
-            evidence = await retrieve(question.content, embeddings, store)
+            rag_route = classify_rag_route(question.content)
+            evidence = (
+                await retrieve_deep(question.content, embeddings, store)
+                if rag_route is RagRoute.DEEP
+                else await retrieve(question.content, embeddings, store)
+            )
+            generation_duration_ms = 0
             if not evidence:
                 answer_text = insufficiency_message(question.language)
                 citations = []
                 provider_name, model_name = "system", "no-evidence"
             else:
-                overview = build_canonical_overview(question.content, evidence, question.language)
-                if overview is not None:
-                    answer_text = overview
-                    cited_ids = re.findall(r"\[([^\]]+)\]", overview)
-                    citations = validate_citations(cited_ids, evidence)
-                    provider_name, model_name = "system", "canonical-overview"
-                else:
-                    history = list((await session.scalars(
-                        select(Message).where(Message.conversation_id == conversation.id,
-                                              Message.id != question.id)
-                        .order_by(Message.created_at.desc()).limit(4))).all())
-                    contextual_question = "\n".join(
-                        [f"Previous {item.role.value}: {item.content[:800]}" for item in reversed(history)]
-                        + [f"Current question: {question.content}"])
-                    generated = await llm.generate(build_generation_request(
-                        contextual_question, evidence, user.education_level, question.language))
-                    generated = add_fallback_citation(generated, evidence)
-                    cited_ids = re.findall(r"\[([^\]]+)\]", generated)
-                    validate_citations(cited_ids, evidence)
-                    citations = validate_citations([item.point_id for item in evidence], evidence)
-                    answer_text = generated
-                    provider_name, model_name = llm.name, llm.model_name
+                history = list((await session.scalars(
+                    select(Message).where(Message.conversation_id == conversation.id,
+                                          Message.id != question.id)
+                    .order_by(Message.created_at.desc()).limit(4))).all())
+                contextual_question = "\n".join(
+                    [f"Previous {item.role.value}: {item.content[:800]}" for item in reversed(history)]
+                    + [f"Current question: {question.content}"])
+                selected_llm = (deep_llm or llm) if rag_route is RagRoute.DEEP else llm
+                request = (
+                    build_deep_generation_request(
+                        contextual_question, evidence, user.education_level, question.language
+                    )
+                    if rag_route is RagRoute.DEEP
+                    else build_generation_request(
+                        contextual_question, evidence, user.education_level, question.language
+                    )
+                )
+                generation_started = time.perf_counter()
+                generated = await selected_llm.generate(request)
+                generation_duration = time.perf_counter() - generation_started
+                GENERATION_DURATION.labels(
+                    f"{selected_llm.name}:{rag_route.value}"
+                ).observe(generation_duration)
+                generation_duration_ms = round(generation_duration * 1000)
+                if rag_route is RagRoute.DEEP:
+                    generated = expand_deep_citation_aliases(generated, evidence)
+                generated = add_fallback_citation(generated, evidence)
+                cited_ids = re.findall(r"\[([^\]]+)\]", generated)
+                validate_citations(cited_ids, evidence)
+                citations = validate_citations([item.point_id for item in evidence], evidence)
+                answer_text = generated
+                provider_name, model_name = selected_llm.name, selected_llm.model_name
             assistant = Message(conversation_id=conversation.id, response_to_message_id=question.id,
                                 role=MessageRole.ASSISTANT, content=answer_text,
                                 language=question.language, status=JobStatus.COMPLETED,
                                 provider=provider_name, model=model_name,
+                                rag_route=rag_route.value,
+                                generation_duration_ms=generation_duration_ms,
                                 sources=[item.model_dump() for item in citations],
                                 completed_at=datetime.now(UTC))
             session.add(assistant)
@@ -81,7 +106,11 @@ async def run_chat(job_id: UUID, *, embeddings: EmbeddingProvider, llm: LLMProvi
             await session.commit()
             await complete_job(session, job_id, {"message_id": str(assistant.id),
                                                 "answer": answer_text,
-                                                "sources": [item.model_dump() for item in citations]})
+                                                "sources": [item.model_dump() for item in citations],
+                                                "rag_route": rag_route.value,
+                                                "provider": provider_name,
+                                                "model": model_name,
+                                                "generation_duration_ms": generation_duration_ms})
             return True
         except Exception:
             await session.rollback()
@@ -110,8 +139,13 @@ def process_chat(self, job_id: str) -> bool:
     async def execute() -> bool:
         store = QdrantVectorStore()
         try:
-            return await run_chat(UUID(job_id), embeddings=create_embedding_provider(),
-                                  llm=create_llm_provider(), store=store)
+            return await run_chat(
+                UUID(job_id),
+                embeddings=create_embedding_provider(),
+                llm=create_llm_provider(),
+                deep_llm=create_llm_provider(deep=True),
+                store=store,
+            )
         finally:
             await store.close()
     try:

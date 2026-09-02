@@ -21,8 +21,12 @@ class Settings(BaseSettings):
     ollama_timeout_seconds: int = 90
     ollama_context_tokens: int = 4096
     ollama_max_output_tokens: int = 512
+    ollama_deep_timeout_seconds: int = 150
+    ollama_deep_context_tokens: int = 4096
+    ollama_deep_max_output_tokens: int = 768
     llm_provider: str = "ollama"
     llm_model: str = "qwen2.5:3b"
+    deep_llm_model: str = "qwen2.5:7b"
     embedding_model: str = "intfloat/multilingual-e5-base"
     external_llm_url: str | None = None
     external_llm_key: SecretStr | None = None

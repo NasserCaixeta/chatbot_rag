@@ -118,6 +118,8 @@ class Message(Base):
     status: Mapped[JobStatus] = mapped_column(Enum(JobStatus, name="message_status"), index=True)
     provider: Mapped[str | None] = mapped_column(String(100))
     model: Mapped[str | None] = mapped_column(String(200))
+    rag_route: Mapped[str | None] = mapped_column(String(32))
+    generation_duration_ms: Mapped[int | None] = mapped_column(Integer)
     sources: Mapped[list[dict[str, Any]]] = mapped_column(json_type, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -177,4 +179,3 @@ class IdempotencyRecord(Base):
     result_reference: Mapped[dict[str, Any] | None] = mapped_column(json_type)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-

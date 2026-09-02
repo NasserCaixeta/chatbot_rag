@@ -3,7 +3,9 @@ import json
 import httpx
 import pytest
 
+from chatbot_rag.config import Settings
 from chatbot_rag.providers.contracts import GenerationRequest
+from chatbot_rag.providers.factory import create_llm_provider
 from chatbot_rag.providers.ollama import OllamaLLMProvider
 from chatbot_rag.providers.sentence_transformers import SentenceTransformerEmbeddingProvider
 
@@ -17,6 +19,14 @@ def test_generation_request_keeps_sources_separate_from_instructions() -> None:
 
     assert request.evidence == ["source text"]
     assert "source text" not in request.system
+
+
+def test_factory_selects_the_deep_model() -> None:
+    provider = create_llm_provider(
+        Settings(llm_model="small", deep_llm_model="large"), deep=True
+    )
+
+    assert provider.model_name == "large"
 
 
 @pytest.mark.asyncio

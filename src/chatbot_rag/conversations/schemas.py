@@ -27,6 +27,10 @@ class MessageRead(BaseModel):
     content: str
     language: str
     status: JobStatus
+    provider: str | None
+    model: str | None
+    rag_route: str | None
+    generation_duration_ms: int | None
     sources: list[dict]
     created_at: datetime
     completed_at: datetime | None
@@ -35,4 +39,3 @@ class MessageRead(BaseModel):
 class MessagePage(BaseModel):
     items: list[MessageRead]
     next_cursor: datetime | None
-

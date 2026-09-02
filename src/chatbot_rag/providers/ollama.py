@@ -11,13 +11,18 @@ class OllamaLLMProvider:
         client: httpx.AsyncClient | None = None,
         base_url: str | None = None,
         model_name: str | None = None,
+        timeout_seconds: int | None = None,
+        context_tokens: int | None = None,
+        max_output_tokens: int | None = None,
     ) -> None:
         settings = get_settings()
-        self._client = client or httpx.AsyncClient(timeout=settings.ollama_timeout_seconds)
+        self._client = client or httpx.AsyncClient(
+            timeout=timeout_seconds or settings.ollama_timeout_seconds
+        )
         self._base_url = (base_url or settings.ollama_url).rstrip("/")
         self._model_name = model_name or settings.llm_model
-        self._context_tokens = settings.ollama_context_tokens
-        self._max_output_tokens = settings.ollama_max_output_tokens
+        self._context_tokens = context_tokens or settings.ollama_context_tokens
+        self._max_output_tokens = max_output_tokens or settings.ollama_max_output_tokens
 
     @property
     def name(self) -> str:

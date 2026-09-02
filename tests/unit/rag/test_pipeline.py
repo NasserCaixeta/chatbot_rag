@@ -2,8 +2,14 @@ import pytest
 
 from chatbot_rag.models import EducationLevel
 from chatbot_rag.rag.citations import InvalidCitation, add_fallback_citation, validate_citations
-from chatbot_rag.rag.prompts import build_generation_request, insufficiency_message
-from chatbot_rag.rag.retrieval import RetrievedChunk, select_evidence
+from chatbot_rag.rag.prompts import (
+    build_deep_generation_request,
+    build_generation_request,
+    expand_deep_citation_aliases,
+    insufficiency_message,
+)
+from chatbot_rag.rag.retrieval import RetrievedChunk, retrieve, retrieve_deep, select_evidence
+from chatbot_rag.vector_store import SearchHit
 
 
 def chunk(identifier: str, score: float, document_id: str = "doc") -> RetrievedChunk:
@@ -45,6 +51,14 @@ def test_prompt_adapts_level_and_keeps_evidence_separate() -> None:
     assert request.evidence == ["[p1] Fonte: História. Trecho: text p1"]
 
 
+def test_deep_citation_aliases_expand_to_retrieved_point_ids() -> None:
+    sources = [chunk("uuid-one", 0.9), chunk("uuid-two", 0.8)]
+
+    answer = expand_deep_citation_aliases("Texto [S1, S2] e [S99].", sources)
+
+    assert answer == "Texto [uuid-one] [uuid-two] e ."
+
+
 def test_prompt_limits_each_evidence_excerpt_to_fit_diverse_sources() -> None:
     source = RetrievedChunk(point_id="long", score=0.9, text="x" * 2_000,
                             document_id="doc", title="História", page=1)
@@ -52,6 +66,68 @@ def test_prompt_limits_each_evidence_excerpt_to_fit_diverse_sources() -> None:
     request = build_generation_request("Síntese", [source], EducationLevel.HIGH_SCHOOL, "pt")
 
     assert request.evidence == [f"[long] Fonte: História. Trecho: {'x' * 700}"]
+
+
+def test_deep_prompt_allows_a_longer_grounded_synthesis() -> None:
+    request = build_deep_generation_request(
+        "Panorama", [chunk("p1", 0.9)], EducationLevel.UNIVERSITY, "pt"
+    )
+
+    assert "300 e 420 palavras" in request.system
+    assert "exatamente seis seções" in request.system
+    assert "precisão" in request.system
+    assert request.evidence == ["[S1] Fonte: História. Trecho: text p1"]
+
+
+class CountingEmbeddings:
+    model_name = "counting"
+    dimension = 2
+
+    def __init__(self) -> None:
+        self.queries: list[str] = []
+
+    async def embed_query(self, text: str) -> list[float]:
+        self.queries.append(text)
+        return [float(len(self.queries)), 0.0]
+
+
+class RepeatingStore:
+    async def search(self, vector: list[float], *, limit: int = 12) -> list[SearchHit]:
+        query_number = int(vector[0])
+        return [
+            SearchHit(
+                point_id=f"point-{query_number}-{index}",
+                score=0.9 - index / 100,
+                payload={
+                    "text": f"evidence {query_number}-{index}",
+                    "document_id": f"doc-{index}",
+                    "title": f"{index:02}_tema.md",
+                },
+            )
+            for index in range(5)
+        ]
+
+
+@pytest.mark.asyncio
+async def test_fast_retrieval_keeps_only_four_distinct_documents() -> None:
+    selected = await retrieve("O que era uma pólis?", CountingEmbeddings(), RepeatingStore())
+
+    assert len(selected) == 4
+    assert len({item.document_id for item in selected}) == 4
+
+
+@pytest.mark.asyncio
+async def test_deep_retrieval_runs_thematic_searches_and_limits_document_repetition() -> None:
+    embeddings = CountingEmbeddings()
+
+    selected = await retrieve_deep("História completa", embeddings, RepeatingStore())
+
+    assert len(embeddings.queries) == 7
+    assert len(selected) == 6
+    assert all(
+        sum(item.document_id == document_id for item in selected) <= 2
+        for document_id in {item.document_id for item in selected}
+    )
 
 
 def test_no_evidence_message_is_localized() -> None:
