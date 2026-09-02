@@ -7,6 +7,7 @@ x-app: &app
     RAG_REDIS_CACHE_URL: redis://redis:6379/1
     RAG_QDRANT_URL: http://qdrant:6333
     RAG_OLLAMA_URL: http://ollama:11434
+    RAG_OLLAMA_MAX_OUTPUT_TOKENS: ${RAG_OLLAMA_MAX_OUTPUT_TOKENS:-512}
     RAG_JWT_SECRET: ${RAG_JWT_SECRET:-local-only-change-me-32-bytes-minimum}
     HF_HOME: /models/huggingface
   volumes:

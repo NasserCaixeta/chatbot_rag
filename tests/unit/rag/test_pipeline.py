@@ -25,7 +25,7 @@ def test_prompt_adapts_level_and_keeps_evidence_separate() -> None:
     request = build_generation_request("O que era uma pólis?", [chunk("p1", 0.9)],
                                        EducationLevel.ELEMENTARY, "pt")
     assert "linguagem simples" in request.system
-    assert "150 palavras" in request.system
+    assert "250 palavras" in request.system
     assert "text p1" not in request.system
     assert request.evidence == ["[p1] text p1"]
 
