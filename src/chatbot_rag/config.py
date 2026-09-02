@@ -18,7 +18,8 @@ class Settings(BaseSettings):
     qdrant_url: str = "http://qdrant:6333"
     qdrant_collection: str = "ancient_greece"
     ollama_url: str = "http://ollama:11434"
-    ollama_timeout_seconds: int = 75
+    ollama_timeout_seconds: int = 90
+    ollama_context_tokens: int = 4096
     ollama_max_output_tokens: int = 512
     llm_provider: str = "ollama"
     llm_model: str = "qwen2.5:3b"

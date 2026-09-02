@@ -60,5 +60,6 @@ async def test_ollama_does_not_add_competing_numeric_citation_ids() -> None:
     assert "<evidence>[source-id] texto</evidence>" in user_content
     assert 'index="1"' not in user_content
     assert captured["keep_alive"] == "30m"
+    assert captured["options"]["num_ctx"] == 4096
     assert captured["options"]["num_predict"] == 512
     await client.aclose()

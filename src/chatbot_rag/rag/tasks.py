@@ -16,6 +16,7 @@ from chatbot_rag.jobs.service import (
 from chatbot_rag.models import Conversation, Job, JobStatus, Message, MessageRole, User
 from chatbot_rag.providers.contracts import EmbeddingProvider, LLMProvider
 from chatbot_rag.rag.citations import add_fallback_citation, validate_citations
+from chatbot_rag.rag.overviews import build_canonical_overview
 from chatbot_rag.rag.prompts import build_generation_request, insufficiency_message
 from chatbot_rag.rag.retrieval import retrieve
 from chatbot_rag.vector_store import QdrantVectorStore
@@ -46,20 +47,28 @@ async def run_chat(job_id: UUID, *, embeddings: EmbeddingProvider, llm: LLMProvi
                 citations = []
                 provider_name, model_name = "system", "no-evidence"
             else:
-                history = list((await session.scalars(
-                    select(Message).where(Message.conversation_id == conversation.id,
-                                          Message.id != question.id)
-                    .order_by(Message.created_at.desc()).limit(4))).all())
-                contextual_question = "\n".join(
-                    [f"Previous {item.role.value}: {item.content[:800]}" for item in reversed(history)]
-                    + [f"Current question: {question.content}"])
-                generated = await llm.generate(build_generation_request(
-                    contextual_question, evidence, user.education_level, question.language))
-                generated = add_fallback_citation(generated, evidence)
-                cited_ids = re.findall(r"\[([^\]]+)\]", generated)
-                citations = validate_citations(cited_ids, evidence)
-                answer_text = generated
-                provider_name, model_name = llm.name, llm.model_name
+                overview = build_canonical_overview(question.content, evidence, question.language)
+                if overview is not None:
+                    answer_text = overview
+                    cited_ids = re.findall(r"\[([^\]]+)\]", overview)
+                    citations = validate_citations(cited_ids, evidence)
+                    provider_name, model_name = "system", "canonical-overview"
+                else:
+                    history = list((await session.scalars(
+                        select(Message).where(Message.conversation_id == conversation.id,
+                                              Message.id != question.id)
+                        .order_by(Message.created_at.desc()).limit(4))).all())
+                    contextual_question = "\n".join(
+                        [f"Previous {item.role.value}: {item.content[:800]}" for item in reversed(history)]
+                        + [f"Current question: {question.content}"])
+                    generated = await llm.generate(build_generation_request(
+                        contextual_question, evidence, user.education_level, question.language))
+                    generated = add_fallback_citation(generated, evidence)
+                    cited_ids = re.findall(r"\[([^\]]+)\]", generated)
+                    validate_citations(cited_ids, evidence)
+                    citations = validate_citations([item.point_id for item in evidence], evidence)
+                    answer_text = generated
+                    provider_name, model_name = llm.name, llm.model_name
             assistant = Message(conversation_id=conversation.id, response_to_message_id=question.id,
                                 role=MessageRole.ASSISTANT, content=answer_text,
                                 language=question.language, status=JobStatus.COMPLETED,

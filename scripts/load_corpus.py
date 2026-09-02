@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import getpass
 import hashlib
+import mimetypes
 import os
 from pathlib import Path
 
@@ -10,7 +11,8 @@ import httpx
 
 
 def corpus_files(directory: Path) -> list[Path]:
-    return sorted(path for path in directory.glob("*.md") if not path.name.startswith("00_"))
+    supported = {".pdf", ".docx", ".txt", ".md", ".markdown", ".html", ".htm"}
+    return sorted(path for path in directory.iterdir() if path.is_file() and path.suffix.casefold() in supported)
 
 
 async def load_corpus(
@@ -44,7 +46,7 @@ async def load_corpus(
             response = await client.post(
                 "/api/v1/admin/documents",
                 headers={**headers, "Idempotency-Key": f"corpus-{digest}"},
-                files={"file": (path.name, content, "text/markdown")},
+                files={"file": (path.name, content, mimetypes.guess_type(path.name)[0])},
             )
             response.raise_for_status()
             jobs[response.json()["job_id"]] = path.name

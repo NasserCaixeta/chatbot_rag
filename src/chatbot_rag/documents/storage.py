@@ -44,14 +44,19 @@ def validate_document(*, filename: str, content: bytes) -> ValidatedDocument:
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             extension,
         )
-    if extension in {".txt", ".md", ".markdown"}:
+    if extension in {".txt", ".md", ".markdown", ".html", ".htm"}:
         try:
             content.decode("utf-8-sig")
         except UnicodeDecodeError as error:
             raise UnsupportedDocument("text files must use UTF-8") from error
-        media_type = "text/markdown" if extension in {".md", ".markdown"} else "text/plain"
+        if extension in {".md", ".markdown"}:
+            media_type = "text/markdown"
+        elif extension in {".html", ".htm"}:
+            media_type = "text/html"
+        else:
+            media_type = "text/plain"
         return ValidatedDocument(media_type, extension)
-    raise UnsupportedDocument("supported formats are PDF, DOCX, TXT, and Markdown")
+    raise UnsupportedDocument("supported formats are PDF, DOCX, TXT, Markdown, and HTML")
 
 
 def _is_docx(content: bytes) -> bool:
@@ -101,4 +106,3 @@ def finalize_upload(upload: StoredUpload) -> Path:
     final_path = upload.temporary_path.parent / f"{uuid4()}{upload.extension}"
     os.replace(upload.temporary_path, final_path)
     return final_path
-
