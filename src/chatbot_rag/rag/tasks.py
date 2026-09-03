@@ -17,7 +17,11 @@ from chatbot_rag.jobs.service import (
 from chatbot_rag.models import Conversation, Job, JobStatus, Message, MessageRole, User
 from chatbot_rag.observability import GENERATION_DURATION
 from chatbot_rag.providers.contracts import EmbeddingProvider, LLMProvider
-from chatbot_rag.rag.citations import add_fallback_citation, validate_citations
+from chatbot_rag.rag.citations import (
+    add_fallback_citation,
+    strip_citation_markers,
+    validate_citations,
+)
 from chatbot_rag.rag.prompts import (
     build_deep_generation_request,
     build_generation_request,
@@ -90,7 +94,7 @@ async def run_chat(job_id: UUID, *, embeddings: EmbeddingProvider, llm: LLMProvi
                 cited_ids = re.findall(r"\[([^\]]+)\]", generated)
                 validate_citations(cited_ids, evidence)
                 citations = validate_citations([item.point_id for item in evidence], evidence)
-                answer_text = generated
+                answer_text = strip_citation_markers(generated, cited_ids)
                 provider_name, model_name = selected_llm.name, selected_llm.model_name
             assistant = Message(conversation_id=conversation.id, response_to_message_id=question.id,
                                 role=MessageRole.ASSISTANT, content=answer_text,

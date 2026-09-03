@@ -1,7 +1,12 @@
 import pytest
 
 from chatbot_rag.models import EducationLevel
-from chatbot_rag.rag.citations import InvalidCitation, add_fallback_citation, validate_citations
+from chatbot_rag.rag.citations import (
+    InvalidCitation,
+    add_fallback_citation,
+    strip_citation_markers,
+    validate_citations,
+)
 from chatbot_rag.rag.prompts import (
     build_deep_generation_request,
     build_generation_request,
@@ -149,3 +154,9 @@ def test_missing_citation_uses_best_retrieved_point() -> None:
 
     assert add_fallback_citation("Resposta.", evidence) == "Resposta. [best]"
     assert add_fallback_citation("Resposta [second].", evidence) == "Resposta [second]."
+
+
+def test_internal_citation_markers_are_removed_from_displayed_answer() -> None:
+    answer = "Primeiro fato [one].\n\nSegundo fato [two] [one]."
+
+    assert strip_citation_markers(answer, ["one", "two"]) == "Primeiro fato.\n\nSegundo fato."
