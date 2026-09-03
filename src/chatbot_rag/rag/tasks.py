@@ -30,6 +30,7 @@ from chatbot_rag.rag.prompts import (
 )
 from chatbot_rag.rag.retrieval import retrieve, retrieve_deep
 from chatbot_rag.rag.routing import RagRoute, classify_rag_route
+from chatbot_rag.rag.scope import is_in_scope, out_of_scope_message
 from chatbot_rag.vector_store import QdrantVectorStore
 from chatbot_rag.worker_runtime import run_async_task
 
@@ -53,21 +54,29 @@ async def run_chat(job_id: UUID, *, embeddings: EmbeddingProvider, llm: LLMProvi
             question.status = JobStatus.PROCESSING
             await session.commit()
             rag_route = classify_rag_route(question.content)
-            evidence = (
-                await retrieve_deep(question.content, embeddings, store)
-                if rag_route is RagRoute.DEEP
-                else await retrieve(question.content, embeddings, store)
-            )
+            history = list((await session.scalars(
+                select(Message).where(Message.conversation_id == conversation.id,
+                                      Message.id != question.id)
+                .order_by(Message.created_at.desc()).limit(4))).all())
+            previous_context = "\n".join(item.content[:800] for item in reversed(history))
+            in_scope = is_in_scope(question.content, previous_context)
+            evidence = []
             generation_duration_ms = 0
-            if not evidence:
+            if not in_scope:
+                answer_text = out_of_scope_message(question.language)
+                citations = []
+                provider_name, model_name = "system", "out-of-scope"
+            else:
+                evidence = (
+                    await retrieve_deep(question.content, embeddings, store)
+                    if rag_route is RagRoute.DEEP
+                    else await retrieve(question.content, embeddings, store)
+                )
+            if in_scope and not evidence:
                 answer_text = insufficiency_message(question.language)
                 citations = []
                 provider_name, model_name = "system", "no-evidence"
-            else:
-                history = list((await session.scalars(
-                    select(Message).where(Message.conversation_id == conversation.id,
-                                          Message.id != question.id)
-                    .order_by(Message.created_at.desc()).limit(4))).all())
+            elif in_scope:
                 contextual_question = "\n".join(
                     [f"Previous {item.role.value}: {item.content[:800]}" for item in reversed(history)]
                     + [f"Current question: {question.content}"])

@@ -28,6 +28,14 @@ class ForbiddenLLM:
         raise AssertionError("LLM must not be called without evidence")
 
 
+class ForbiddenEmbeddings:
+    dimension = 3
+    model_name = "forbidden"
+
+    async def embed_query(self, text):
+        raise AssertionError("embeddings must not be called for an out-of-scope question")
+
+
 @pytest.mark.asyncio
 async def test_no_evidence_completes_with_grounded_refusal(clean_database) -> None:
     async with SessionFactory() as session:
@@ -39,7 +47,8 @@ async def test_no_evidence_completes_with_grounded_refusal(clean_database) -> No
         session.add(conversation)
         await session.flush()
         question = Message(conversation_id=conversation.id, role=MessageRole.USER,
-                           content="Quem fundou Roma?", language="pt", status=JobStatus.PENDING, sources=[])
+                           content="Quem foi Sólon?", language="pt", status=JobStatus.PENDING,
+                           sources=[])
         session.add(question)
         await session.flush()
         job = Job(type=JobType.CHAT, status=JobStatus.PENDING, owner_id=user.id, resource_id=question.id)
@@ -55,3 +64,45 @@ async def test_no_evidence_completes_with_grounded_refusal(clean_database) -> No
         assert "evidência suficiente" in answer.content
         assert answer.sources == []
         assert persisted_job.status == JobStatus.COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_out_of_scope_question_is_rejected_before_retrieval(clean_database) -> None:
+    async with SessionFactory() as session:
+        user = User(name="Helena", email="scope@x.test", password_hash="x",
+                    role=UserRole.STUDENT, education_level=EducationLevel.HIGH_SCHOOL)
+        session.add(user)
+        await session.flush()
+        conversation = Conversation(user_id=user.id)
+        session.add(conversation)
+        await session.flush()
+        question = Message(
+            conversation_id=conversation.id,
+            role=MessageRole.USER,
+            content="Quem foi Julio Cocielo do Canal Canalha?",
+            language="pt",
+            status=JobStatus.PENDING,
+            sources=[],
+        )
+        session.add(question)
+        await session.flush()
+        job = Job(type=JobType.CHAT, status=JobStatus.PENDING, owner_id=user.id,
+                  resource_id=question.id)
+        session.add(job)
+        await session.commit()
+        job_id, question_id = job.id, question.id
+
+    assert await run_chat(
+        job_id,
+        embeddings=ForbiddenEmbeddings(),
+        llm=ForbiddenLLM(),
+        store=EmptyStore(),
+    )
+    async with SessionFactory() as session:
+        answer = await session.scalar(
+            select(Message).where(Message.response_to_message_id == question_id)
+        )
+        assert answer is not None
+        assert "fora do escopo" in answer.content
+        assert answer.model == "out-of-scope"
+        assert answer.sources == []
