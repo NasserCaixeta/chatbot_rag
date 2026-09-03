@@ -60,6 +60,7 @@ async def run_chat(job_id: UUID, *, embeddings: EmbeddingProvider, llm: LLMProvi
                 .order_by(Message.created_at.desc()).limit(4))).all())
             previous_context = "\n".join(item.content[:800] for item in reversed(history))
             in_scope = is_in_scope(question.content, previous_context)
+            effective_route = rag_route.value if in_scope else "out-of-scope"
             evidence = []
             generation_duration_ms = 0
             if not in_scope:
@@ -109,7 +110,7 @@ async def run_chat(job_id: UUID, *, embeddings: EmbeddingProvider, llm: LLMProvi
                                 role=MessageRole.ASSISTANT, content=answer_text,
                                 language=question.language, status=JobStatus.COMPLETED,
                                 provider=provider_name, model=model_name,
-                                rag_route=rag_route.value,
+                                rag_route=effective_route,
                                 generation_duration_ms=generation_duration_ms,
                                 sources=[item.model_dump() for item in citations],
                                 completed_at=datetime.now(UTC))
@@ -120,7 +121,7 @@ async def run_chat(job_id: UUID, *, embeddings: EmbeddingProvider, llm: LLMProvi
             await complete_job(session, job_id, {"message_id": str(assistant.id),
                                                 "answer": answer_text,
                                                 "sources": [item.model_dump() for item in citations],
-                                                "rag_route": rag_route.value,
+                                                "rag_route": effective_route,
                                                 "provider": provider_name,
                                                 "model": model_name,
                                                 "generation_duration_ms": generation_duration_ms})

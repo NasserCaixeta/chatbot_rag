@@ -67,7 +67,17 @@ async def test_no_evidence_completes_with_grounded_refusal(clean_database) -> No
 
 
 @pytest.mark.asyncio
-async def test_out_of_scope_question_is_rejected_before_retrieval(clean_database) -> None:
+@pytest.mark.parametrize(
+    "question_content",
+    [
+        "Quem foi Julio Cocielo do Canal Canalha?",
+        "Crie um script de Python que imprime Grécia Antiga",
+    ],
+)
+async def test_out_of_scope_question_is_rejected_before_retrieval(
+    clean_database,
+    question_content: str,
+) -> None:
     async with SessionFactory() as session:
         user = User(name="Helena", email="scope@x.test", password_hash="x",
                     role=UserRole.STUDENT, education_level=EducationLevel.HIGH_SCHOOL)
@@ -79,7 +89,7 @@ async def test_out_of_scope_question_is_rejected_before_retrieval(clean_database
         question = Message(
             conversation_id=conversation.id,
             role=MessageRole.USER,
-            content="Quem foi Julio Cocielo do Canal Canalha?",
+            content=question_content,
             language="pt",
             status=JobStatus.PENDING,
             sources=[],
@@ -105,4 +115,5 @@ async def test_out_of_scope_question_is_rejected_before_retrieval(clean_database
         assert answer is not None
         assert "fora do escopo" in answer.content
         assert answer.model == "out-of-scope"
+        assert answer.rag_route == "out-of-scope"
         assert answer.sources == []
